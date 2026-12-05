@@ -7196,7 +7196,8 @@ body.candlelight .tl-month-modal,
       });
     }
     /**
-     * 时间格式化，后端时间字符串转 "月-日 时:分"
+     * 时间格式化，后端时间字符串转 "年-月-日"
+     * 只显示日期，不显示时分
      * @param {string} timeStr 后端返回时间
      * @returns {string}
      */
@@ -7205,11 +7206,10 @@ body.candlelight .tl-month-modal,
       const date = parseServerTime(timeStr);
       // 解析不了就原样显示，至少不显示 Invalid Date
       if (!date) return String(timeStr);
+      const y = date.getFullYear();
       const m = String(date.getMonth() + 1).padStart(2, '0');
       const d = String(date.getDate()).padStart(2, '0');
-      const h = String(date.getHours()).padStart(2, '0');
-      const min = String(date.getMinutes()).padStart(2, '0');
-      return `${m}-${d} ${h}:${min}`;
+      return `${y}-${m}-${d}`;
     }
     /**
      * 删除留言接口请求
