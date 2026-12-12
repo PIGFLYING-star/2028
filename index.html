@@ -5669,7 +5669,12 @@ body.candlelight .tl-month-modal,
   </div>
   <!-- ====================== iOS Photos 风格独立图库查看器 ====================== -->
   <div class="photo-viewer" id="photoViewer" aria-hidden="true">
-    <div class="photo-viewer-backdrop"></div>
+    <div class="photo-viewer-backdrop">
+      <div class="photo-viewer-ambient" aria-hidden="true">
+        <span class="photo-ambient-layer"></span>
+        <span class="photo-ambient-layer"></span>
+      </div>
+    </div>
 
     <div class="photo-viewer-topbar">
       <div class="photo-viewer-title-wrap">
@@ -6092,6 +6097,7 @@ body.candlelight .tl-month-modal,
     let activeGallery = [];
     let activeGalleryTitle = '';
     let activeIndex = 0;
+    let photoAmbientIndex = 0;
     let dragStartX = 0;
     let dragCurrentX = 0;
     let dragStartTime = 0;
@@ -6453,6 +6459,21 @@ body.candlelight .tl-month-modal,
       if (!bg && img) {
         const src = img.currentSrc || img.src || '';
         if (src) bg = 'url("' + src.replace(/"/g, '\\"') + '")';
+      }
+      if (bg) {
+        const layers = photoViewer.querySelectorAll('.photo-ambient-layer');
+        if (layers.length === 2) {
+          const nextIndex = photoAmbientIndex === 0 ? 1 : 0;
+          const next = layers[nextIndex];
+          const prev = layers[photoAmbientIndex];
+          if (next.dataset.ambientSrc !== bg) {
+            next.dataset.ambientSrc = bg;
+            next.style.backgroundImage = bg;
+            next.classList.add('is-active');
+            prev.classList.remove('is-active');
+            photoAmbientIndex = nextIndex;
+          }
+        }
       }
       photoViewer.style.setProperty('--photo-ambient', bg || 'none');
     }
@@ -15490,6 +15511,195 @@ body.candlelight .photo-memory-back-hint { color: #8a7c63 !important; text-shado
       transition: none !important;
       animation: none !important;
     }
+  }
+</style>
+
+<!-- 2026-12-12 灯箱背景稳定性修复：移除全屏 backdrop-filter，改用不透明稳定底色 -->
+<style id="photo-viewer-background-stability-fix">
+  .photo-viewer,
+  body.candlelight .photo-viewer {
+    background:
+      radial-gradient(90% 72% at 50% 34%, rgba(64, 66, 82, 0.42), transparent 66%),
+      linear-gradient(180deg, #0b0d13 0%, #080a0f 56%, #050609 100%) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    transition:
+      opacity 0.36s cubic-bezier(0.22, 1, 0.36, 1),
+      visibility 0s linear 0.36s !important;
+    will-change: opacity;
+  }
+
+  body.candlelight .photo-viewer {
+    background:
+      radial-gradient(90% 72% at 50% 34%, rgba(122, 88, 43, 0.24), transparent 66%),
+      linear-gradient(180deg, #18130e 0%, #100c08 56%, #080604 100%) !important;
+  }
+
+  .photo-viewer.is-open,
+  body.candlelight .photo-viewer.is-open {
+    transition:
+      opacity 0.36s cubic-bezier(0.22, 1, 0.36, 1),
+      visibility 0s linear 0s !important;
+  }
+
+  .photo-viewer::before,
+  body.candlelight .photo-viewer::before {
+    background:
+      radial-gradient(55% 45% at 50% 48%, rgba(255, 255, 255, 0.045), transparent 68%),
+      linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent 30%, rgba(0, 0, 0, 0.28)) !important;
+    transition: opacity 0.3s ease, transform 0.7s cubic-bezier(0.16, 1, 0.3, 1) !important;
+  }
+
+  body.candlelight .photo-viewer::before {
+    background:
+      radial-gradient(55% 45% at 50% 48%, rgba(255, 220, 160, 0.055), transparent 68%),
+      linear-gradient(180deg, rgba(255, 220, 160, 0.02), transparent 30%, rgba(0, 0, 0, 0.30)) !important;
+  }
+
+  .photo-viewer-backdrop,
+  body.candlelight .photo-viewer-backdrop {
+    background: transparent !important;
+    overflow: hidden;
+  }
+
+  /* 旧版单层环境模糊：关闭，避免切换时背景图瞬切 */
+  .photo-viewer-backdrop::before,
+  body.candlelight .photo-viewer-backdrop::before {
+    display: none !important;
+  }
+
+  /* 双层环境光：切换照片时交叉淡入淡出，不再瞬切 */
+  .photo-viewer-ambient {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .photo-ambient-layer {
+    position: absolute;
+    inset: -9%;
+    background-position: center;
+    background-size: cover;
+    background-repeat: no-repeat;
+    filter: blur(44px) saturate(0.9) brightness(0.42);
+    transform: scale(1.08);
+    opacity: 0;
+    transition: opacity 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: opacity;
+  }
+
+  .photo-ambient-layer.is-active {
+    opacity: 0.30;
+  }
+
+  body.candlelight .photo-ambient-layer {
+    filter: blur(44px) saturate(0.85) brightness(0.34);
+  }
+
+  body.candlelight .photo-ambient-layer.is-active {
+    opacity: 0.26;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .photo-viewer,
+    body.candlelight .photo-viewer {
+      transition: none !important;
+    }
+    .photo-ambient-layer {
+      transition: none !important;
+    }
+  }
+</style>
+
+<!-- 2026-12-12 黄氏语录封面：把“两条杠”收敛成有层次的纸页厚度 -->
+<style id="huang-cover-depth-refine">
+  .huang-cover-btn {
+    filter: drop-shadow(7px 10px 15px rgba(75, 50, 10, 0.14));
+  }
+
+  /* 右侧纸页：变薄、带页纹、上下渐隐，不再像一条实心杠 */
+  .huang-cover-btn::before {
+    top: 3px;
+    bottom: 3px;
+    right: -5px;
+    width: 5px;
+    border-radius: 0 3px 3px 0;
+    background:
+      repeating-linear-gradient(
+        90deg,
+        rgba(255, 255, 255, 0.48) 0 1px,
+        rgba(142, 117, 64, 0.18) 1px 2px,
+        transparent 2px 3px
+      ),
+      linear-gradient(90deg, #cbb98e 0%, #f0e4c6 45%, #b29a6a 100%);
+    box-shadow:
+      2px 0 5px rgba(63, 45, 10, 0.16),
+      inset 1px 0 0 rgba(255, 255, 255, 0.42);
+    opacity: 0.95;
+    -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 8%, #000 92%, transparent 100%);
+    mask-image: linear-gradient(180deg, transparent 0%, #000 8%, #000 92%, transparent 100%);
+  }
+
+  /* 底部纸页：更薄，带横向页纹，左右渐隐 */
+  .huang-cover-btn::after {
+    left: 3px;
+    right: -1px;
+    bottom: -4px;
+    height: 4px;
+    border-radius: 0 0 4px 4px;
+    background:
+      repeating-linear-gradient(
+        180deg,
+        rgba(255, 255, 255, 0.40) 0 1px,
+        rgba(142, 117, 64, 0.16) 1px 2px,
+        transparent 2px 3px
+      ),
+      linear-gradient(180deg, #d8c8a4 0%, #ad9668 100%);
+    box-shadow:
+      0 3px 7px rgba(63, 45, 10, 0.16),
+      inset 0 1px 0 rgba(255, 255, 255, 0.30);
+    opacity: 0.95;
+    -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 7%, #000 93%, transparent 100%);
+    mask-image: linear-gradient(90deg, transparent 0%, #000 7%, #000 93%, transparent 100%);
+  }
+
+  .huang-cover-face {
+    border-right: 1px solid rgba(255, 235, 180, 0.22);
+    border-bottom: 1px solid rgba(255, 235, 180, 0.16);
+  }
+
+  body.candlelight .huang-cover-btn::before {
+    background:
+      repeating-linear-gradient(
+        90deg,
+        rgba(255, 255, 255, 0.06) 0 1px,
+        rgba(0, 0, 0, 0.22) 1px 2px,
+        transparent 2px 3px
+      ),
+      linear-gradient(90deg, #1d1810 0%, #4a3d24 48%, #17120c 100%);
+    box-shadow:
+      2px 0 5px rgba(0, 0, 0, 0.34),
+      inset 1px 0 0 rgba(255, 230, 180, 0.10);
+  }
+
+  body.candlelight .huang-cover-btn::after {
+    background:
+      repeating-linear-gradient(
+        180deg,
+        rgba(255, 255, 255, 0.05) 0 1px,
+        rgba(0, 0, 0, 0.20) 1px 2px,
+        transparent 2px 3px
+      ),
+      linear-gradient(180deg, #40341f 0%, #17120c 100%);
+    box-shadow:
+      0 3px 7px rgba(0, 0, 0, 0.34),
+      inset 0 1px 0 rgba(255, 230, 180, 0.08);
+  }
+
+  body.candlelight .huang-cover-btn {
+    filter: drop-shadow(7px 10px 15px rgba(0, 0, 0, 0.46));
   }
 </style>
 
