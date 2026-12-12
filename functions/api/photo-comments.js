@@ -70,6 +70,19 @@ function utcToIso(value) {
 }
 
 
+/** 后台排查用的请求元信息（仅管理后台读取） */
+function requestMeta(request) {
+  const cf = request.cf || {};
+  return {
+    ip: clip(request.headers.get('CF-Connecting-IP') || '', 64),
+    country: clip(cf.country || '', 8),
+    city: clip(cf.city || '', 80),
+    region: clip(cf.region || '', 80),
+    userAgent: clip(request.headers.get('User-Agent') || '', 500)
+  };
+}
+
+
 /** 建表只在每个 worker 实例里跑一次 */
 let schemaReady = null;
 
@@ -83,7 +96,12 @@ function ensureSchema(db) {
           photo_index INTEGER NOT NULL,
           content TEXT NOT NULL,
           client_id TEXT NOT NULL,
-          create_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+          create_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          ip TEXT,
+          country TEXT,
+          city TEXT,
+          region TEXT,
+          user_agent TEXT
         )
       `).run();
 
@@ -91,6 +109,8 @@ function ensureSchema(db) {
         CREATE INDEX IF NOT EXISTS idx_photo_comments_lookup
         ON photo_comments (gallery_group, photo_index, create_at)
       `).run();
+      // 列迁移由 db/schema.sql 统一执行，运行时不再反复 ALTER，
+      // 避免冷启动并发请求触发 D1 写锁导致评论读取/发送失败。
     })().catch((error) => {
       schemaReady = null;
       throw error;
@@ -134,7 +154,7 @@ export async function onRequestGet({ request, env }) {
   }
 
   try {
-    await ensureSchema(env.DB);
+    // schema 由 db/schema.sql 管理；运行时不再执行 DDL，避免冷启动并发写锁。
 
     const me = clientIdOf(request);
 
@@ -183,7 +203,7 @@ export async function onRequestPost({ request, env }) {
   }
 
   try {
-    await ensureSchema(env.DB);
+    // schema 由 db/schema.sql 管理；运行时不再执行 DDL，避免冷启动并发写锁。
 
     const { results: recent = [] } = await env.DB.prepare(`
       SELECT create_at FROM photo_comments
@@ -201,11 +221,27 @@ export async function onRequestPost({ request, env }) {
 
     const id = crypto.randomUUID();
     const createdAt = new Date().toISOString();
+    const meta = requestMeta(request);
 
     await env.DB.prepare(`
-      INSERT INTO photo_comments (id, gallery_group, photo_index, content, client_id, create_at)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `).bind(id, gallery, photoIndex, content, clientId, createdAt).run();
+      INSERT INTO photo_comments (
+        id, gallery_group, photo_index, content, client_id, create_at,
+        ip, country, city, region, user_agent
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      id,
+      gallery,
+      photoIndex,
+      content,
+      clientId,
+      createdAt,
+      meta.ip,
+      meta.country,
+      meta.city,
+      meta.region,
+      meta.userAgent
+    ).run();
 
     return json({
       ok: true,
@@ -246,7 +282,7 @@ export async function onRequestDelete({ request, env }) {
   }
 
   try {
-    await ensureSchema(env.DB);
+    // schema 由 db/schema.sql 管理；运行时不再执行 DDL，避免冷启动并发写锁。
 
     const result = await env.DB.prepare(`
       DELETE FROM photo_comments

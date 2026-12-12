@@ -11,10 +11,15 @@
 -- 留言墙
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS messages (
-  id        INTEGER PRIMARY KEY AUTOINCREMENT,
-  content   TEXT    NOT NULL,
-  client_id TEXT,                                -- 发布者标识，同时作为删除口令，绝不对外返回
-  create_at TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP   -- UTC，"YYYY-MM-DD HH:MM:SS"
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  content    TEXT    NOT NULL,
+  client_id  TEXT,                               -- 发布者标识，同时作为删除口令，绝不对外返回
+  create_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,  -- UTC，"YYYY-MM-DD HH:MM:SS"
+  ip         TEXT,                               -- 仅管理后台可见
+  country    TEXT,
+  city       TEXT,
+  region     TEXT,
+  user_agent TEXT
 );
 
 -- 首页每 8 秒轮询一次，倒序取最新 300 条
@@ -30,8 +35,44 @@ CREATE TABLE IF NOT EXISTS photo_comments (
   photo_index   INTEGER NOT NULL,                -- 该相册里的第几张，从 0 开始
   content       TEXT    NOT NULL,
   client_id     TEXT    NOT NULL,
-  create_at     TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP
+  create_at     TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  ip            TEXT,                            -- 仅管理后台可见
+  country       TEXT,
+  city          TEXT,
+  region        TEXT,
+  user_agent    TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_photo_comments_lookup
   ON photo_comments (gallery_group, photo_index, create_at);
+
+-- ---------------------------------------------------------------------------
+-- 相册照片清单
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS gallery_photos (
+  id         TEXT    PRIMARY KEY,
+  group_key  TEXT    NOT NULL,                   -- class-photo / classroom / campus / training / group-activity
+  slot_index INTEGER NOT NULL,                   -- 相册内序号，评论按 group + slot_index 定位
+  static_url TEXT,                               -- 内置静态图路径；替换后仍保留作兜底
+  object_key TEXT,                               -- KV 中的图片 key
+  alt        TEXT,
+  created_at TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_gallery_photos_group_slot
+  ON gallery_photos (group_key, slot_index);
+
+-- ---------------------------------------------------------------------------
+-- 黄氏语录
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS huang_quotes (
+  id         TEXT    PRIMARY KEY,
+  content    TEXT    NOT NULL,
+  sort_order INTEGER NOT NULL,
+  created_at TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_huang_quotes_sort
+  ON huang_quotes (sort_order);
