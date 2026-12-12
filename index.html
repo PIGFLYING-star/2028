@@ -4757,6 +4757,38 @@ body.candlelight .tl-month-modal,
       </div>
     </div>
   </div>
+  <script src="/api/site-content"></script>
+  <script>
+  /* 相册动态清单：后台替换/新增照片后无需重新部署前台。 */
+  (function () {
+    'use strict';
+    var content = window.__ZH_SITE_CONTENT;
+    if (!content || !Array.isArray(content.gallery)) return;
+
+    content.gallery.forEach(function (group) {
+      if (!group || !group.key || !Array.isArray(group.photos) || !group.photos.length) return;
+      var item = document.querySelector('.gallery-item[data-gallery-group="' + group.key + '"]');
+      if (!item) return;
+      var urls = group.photos.map(function (photo) { return photo && photo.url; }).filter(Boolean);
+      if (!urls.length) return;
+
+      item.dataset.galleryImages = urls.join('|');
+      var img = item.querySelector('.gallery-photo-frame img');
+      if (!img) return;
+      img.classList.remove('is-broken', 'is-loaded');
+      img.alt = (group.photos[0] && group.photos[0].alt) || img.alt || '';
+      img.dataset.src = urls[0];
+      img.src = urls[0];
+      try { img.loading = 'eager'; } catch (err) {}
+      var markLoaded = function () {
+        item.style.setProperty('--photo-bg', 'url("' + (img.currentSrc || img.src) + '")');
+        img.classList.add('is-loaded');
+      };
+      if (img.complete) markLoaded();
+      else img.addEventListener('load', markLoaded, { once: true });
+    });
+  })();
+  </script>
   <!-- ====================== 寄语祝福 ====================== -->
   <div class="blessings" id="blessings">
     <div class="blessing-line highlight">Splendid CLASS</div>
@@ -6265,7 +6297,7 @@ body.candlelight .tl-month-modal,
       if (!photoViewer.classList.contains('is-open')) return;
       if (performance.now() < suppressPhotoCloseUntil) return;
       if (isDraggingPhoto || dragMoved) return;
-      if (event.target.closest('.photo-viewer-close, .photo-nav, .photo-comment-btn')) return;
+      if (event.target.closest('.photo-viewer-close, .photo-nav, .photo-comment-btn, .photo-memory-back, .photo-memory-card, .photo-comment-editor, .photo-comment-send, .photo-comment-delete')) return;
 
       /* 点击图片本身不关闭。 */
       const image = event.target.closest('.photo-slide img');
@@ -6587,6 +6619,53 @@ body.candlelight .tl-month-modal,
       }
     }
 
+    /*
+     * 评论接口遇到 Cloudflare/D1 的短暂 5xx 时自动重试一次。
+     * 只重试网络错误和 5xx；4xx（限流、参数错误）直接交给界面显示。
+     */
+    async function commentRequest(url, options, attempts = 2) {
+      let lastError = null;
+      for (let attempt = 0; attempt < attempts; attempt++) {
+        const controller = new AbortController();
+        let abortedByCaller = false;
+        let timedOut = false;
+        const callerSignal = options.signal;
+        const onCallerAbort = function () {
+          abortedByCaller = true;
+          controller.abort();
+        };
+
+        if (callerSignal) {
+          if (callerSignal.aborted) controller.abort();
+          else callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+        }
+
+        const timeoutMs = String(options.method || 'GET').toUpperCase() === 'POST' ? 30000 : 12000;
+        const timeoutTimer = setTimeout(function () {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs);
+
+        try {
+          const response = await fetch(url, Object.assign({}, options, { signal: controller.signal }));
+          if (response.ok || response.status < 500) return response;
+          lastError = new Error('HTTP ' + response.status);
+        } catch (error) {
+          if (abortedByCaller || (callerSignal && callerSignal.aborted)) throw error;
+          if (timedOut) lastError = new Error('请求超时，请检查网络后重试');
+          else lastError = error;
+        } finally {
+          clearTimeout(timeoutTimer);
+          if (callerSignal) callerSignal.removeEventListener('abort', onCallerAbort);
+        }
+
+        if (attempt + 1 < attempts) {
+          await new Promise((resolve) => setTimeout(resolve, 450));
+        }
+      }
+      throw lastError || new Error('网络请求失败');
+    }
+
     async function loadPhotoComments(focusEditor){
       if (photoMemoryComments) {
         photoMemoryComments.classList.remove('is-visible');
@@ -6603,7 +6682,7 @@ body.candlelight .tl-month-modal,
       const url = '/api/photo-comments?gallery=' + encodeURIComponent(group) + '&photo=' + encodeURIComponent(String(activeIndex));
       try {
         photoCommentLoading = true;
-        const res = await fetch(url, {
+        const res = await commentRequest(url, {
           headers: { 'Accept': 'application/json', 'X-Client-Id': CLIENT_ID },
           cache: 'no-store',
           signal: controller ? controller.signal : undefined
@@ -6701,9 +6780,39 @@ body.candlelight .tl-month-modal,
       }
     }
 
+    function appendPendingComment(text) {
+      const empty = document.getElementById('photoCommentEmpty');
+      if (empty) empty.remove();
+      const wrap = document.createElement('div');
+      wrap.className = 'photo-comment-item';
+      wrap.style.opacity = '0.62';
+
+      const head = document.createElement('div');
+      head.className = 'photo-comment-head';
+      const time = document.createElement('span');
+      time.className = 'photo-comment-time';
+      time.textContent = '发送中…';
+      head.appendChild(time);
+
+      const body = document.createElement('div');
+      body.className = 'photo-comment-text';
+      body.textContent = text;
+
+      wrap.appendChild(head);
+      wrap.appendChild(body);
+      photoMemoryComments.appendChild(wrap);
+      photoMemoryComments.classList.add('is-visible');
+      const count = parseInt(photoCommentCount.textContent, 10) || 0;
+      photoCommentCount.textContent = String(count + 1);
+      requestAnimationFrame(function () {
+        photoMemoryComments.scrollTop = photoMemoryComments.scrollHeight;
+      });
+      return wrap;
+    }
+
     async function sendPhotoComment(){
       const text = String(photoCommentInput.value || '').trim();
-      if (!text || !activeGallery.length || photoCommentLoading) return;
+      if (!text || !activeGallery.length) return;
       if (text.length > 200) {
         showToast('评论最多 200 字，再精简一下吧');
         return;
@@ -6711,9 +6820,14 @@ body.candlelight .tl-month-modal,
       const group = getActiveGalleryKey();
       photoCommentSend.disabled = true;
       photoCommentSend.textContent = '发送中…';
+      /* 先在地显示，移动网络慢时不至于让用户以为没点上。 */
+      const pendingComment = appendPendingComment(text);
+      photoCommentInput.value = '';
       try {
-        const res = await fetch('/api/photo-comments', {
+        const res = await commentRequest('/api/photo-comments', {
           method:'POST',
+          priority:'high',
+          keepalive:true,
           headers:{'Content-Type':'application/json','Accept':'application/json','X-Client-Id':CLIENT_ID},
           body:JSON.stringify({
             gallery_group: group,
@@ -6721,13 +6835,42 @@ body.candlelight .tl-month-modal,
             content: text,
             client_id: CLIENT_ID
           })
-        });
+        }, 1);
         const ret = await res.json().catch(() => ({}));
         if (!res.ok || ret.error) throw new Error(ret.error || ('HTTP ' + res.status));
-        photoCommentInput.value = '';
         await loadPhotoComments(true);
       } catch(err){
-        showToast('评论发送失败：' + ((err && err.message) || '请稍后再试'));
+        /*
+         * 移动网络较慢时，服务端可能已经写入，但响应在超时前没有回来。
+         * 重新读取一次当前照片评论；如果能找到刚发的内容，就按成功处理，
+         * 避免用户看到失败却实际上已经发出。
+         */
+        let saved = false;
+        try {
+          const checkUrl = '/api/photo-comments?gallery=' + encodeURIComponent(group) +
+            '&photo=' + encodeURIComponent(String(activeIndex));
+          const checkRes = await commentRequest(checkUrl, {
+            headers: { 'Accept': 'application/json', 'X-Client-Id': CLIENT_ID },
+            cache: 'no-store'
+          }, 1);
+          const checkData = await checkRes.json().catch(() => ({}));
+          saved = (Array.isArray(checkData.comments) ? checkData.comments : []).some(function (item) {
+            return item && item.mine && String(item.content || '').trim() === text;
+          });
+        } catch (checkError) {
+          saved = false;
+        }
+
+        if (saved) {
+          await loadPhotoComments(true);
+          showToast('评论已发送');
+        } else {
+          if (pendingComment && pendingComment.parentNode) pendingComment.remove();
+          const count = parseInt(photoCommentCount.textContent, 10) || 1;
+          photoCommentCount.textContent = String(Math.max(0, count - 1));
+          if (!photoCommentInput.value) photoCommentInput.value = text;
+          showToast('评论发送失败：' + ((err && err.message) || '请稍后再试'));
+        }
       } finally {
         photoCommentSend.disabled = false;
         photoCommentSend.textContent = '发送';
@@ -13003,7 +13146,7 @@ body.candlelight .more-btn:active {
 (function () {
   'use strict';
 
-  /* ===== 语录数据：未来新增只需在此数组追加一行字符串 ===== */
+  /* ===== 语录数据：后台有数据时使用 D1，否则回退到内置语录 ===== */
   var QUOTES = [
     "要动要扣要摸打报告！",
     "综合优秀，全班辉煌。",
@@ -13016,6 +13159,18 @@ body.candlelight .more-btn:active {
     "不要脱口而出，不要脱手而作。",
     "大胆质疑，小心求证。"
   ];
+
+  try {
+    var siteContent = window.__ZH_SITE_CONTENT;
+    var remoteQuotes = siteContent && Array.isArray(siteContent.quotes)
+      ? siteContent.quotes.map(function (item) {
+        return typeof item === 'string' ? item : (item && item.content);
+      }).filter(function (text) {
+        return typeof text === 'string' && text.trim();
+      })
+      : [];
+    if (remoteQuotes.length) QUOTES = remoteQuotes;
+  } catch (e) {}
 
   var coverBtn = document.getElementById('huangCoverBtn');
   var modal    = document.getElementById('huangModal');

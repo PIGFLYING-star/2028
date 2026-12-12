@@ -15,8 +15,12 @@
 ├── media/                  歌词 *.lrc
 ├── functions/api/          Pages Functions
 │   ├── messages.js         留言墙接口
-│   └── photo-comments.js   照片评论接口
+│   ├── photo-comments.js   照片评论接口
+│   ├── gallery.js          相册动态清单
+│   ├── quotes.js           黄氏语录动态清单
+│   └── photo-image/        从 KV 读取相册图片
 ├── db/schema.sql           D1 建表脚本
+├── db/content-seed.sql     相册/语录初始数据
 └── tools/make-fonts.py     字体子集化脚本（改了页面文案后重跑）
 ```
 
@@ -63,10 +67,25 @@ npx wrangler pages deploy .
 
 | 项目 | 值 |
 |---|---|
-| Variable name | `DB`（必须是 `DB`，两个接口都读 `env.DB`） |
-| D1 database | 刚才创建的 `zhenhui` |
+| Variable name | `DB`（必须是 `DB`，接口都读 `env.DB`） |
+| D1 database | 主站使用的同一个数据库 |
+
+再添加 **KV namespace binding**：
+
+| 项目 | 值 |
+|---|---|
+| Variable name | `PHOTOS`（必须是 `PHOTOS`） |
+| KV namespace | `zhenhui-photos`（后台照片存储） |
 
 绑定是项目级的，之后重新部署不会丢；只有新建项目时要重新加。绑定改完需要重新部署一次才生效。
+
+首次启用相册/语录管理时，执行：
+
+```bash
+npx wrangler d1 execute <数据库名> --remote --file=db/content-seed.sql
+```
+
+后台照片会写入 KV，主站通过 `/api/photo-image/gallery/...` 读取；不再直接依赖静态 `assets/img`。替换照片不会改变评论索引。
 
 ### 3. 本地预览
 
@@ -91,8 +110,13 @@ npx wrangler pages dev . --d1=DB=<database_id>
 | `/api/messages` | POST | 发布留言，5 秒冷却，每客户端每小时 30 条 |
 | `/api/messages` | DELETE | 删除自己的留言 |
 | `/api/photo-comments?gallery=&photo=` | GET | 某张照片的评论，最多 50 条 |
-| `/api/photo-comments` | POST | 发布评论，5 秒冷却 |
+| `/api/photo-comments` | POST | 发布评论，5 秒冷却；记录 IP/地区/UA |
 | `/api/photo-comments` | DELETE | 删除自己的评论 |
+| `/api/gallery` | GET | 相册动态清单（D1 + KV） |
+| `/api/quotes` | GET | 黄氏语录动态清单（D1） |
+| `/api/photo-image/gallery/...` | GET | 从 KV 读取照片 |
+
+新留言/评论会记录 `ip`、`country`、`city`、`region`、`user_agent`，仅用于管理后台审核。旧数据没有这些字段，显示为未记录。
 
 ## 改内容时的注意事项
 

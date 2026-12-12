@@ -80,6 +80,19 @@ function utcToIso(value) {
 }
 
 
+/** 后台排查用的请求元信息（仅管理后台读取） */
+function requestMeta(request) {
+  const cf = request.cf || {};
+  return {
+    ip: clip(request.headers.get('CF-Connecting-IP') || '', 64),
+    country: clip(cf.country || '', 8),
+    city: clip(cf.city || '', 80),
+    region: clip(cf.region || '', 80),
+    userAgent: clip(request.headers.get('User-Agent') || '', 500)
+  };
+}
+
+
 /**
  * 建表：每个 worker 实例只跑一次，不再每个请求都执行 DDL。
  * 正式部署请以 db/schema.sql 为准，这里只是兜底。
@@ -94,7 +107,12 @@ function ensureSchema(db) {
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           content TEXT NOT NULL,
           client_id TEXT,
-          create_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+          create_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          ip TEXT,
+          country TEXT,
+          city TEXT,
+          region TEXT,
+          user_agent TEXT
         )
       `).run();
 
@@ -102,13 +120,8 @@ function ensureSchema(db) {
         CREATE INDEX IF NOT EXISTS idx_messages_created
         ON messages (create_at DESC)
       `).run();
-
-      // 兼容非常旧的数据库（没有 client_id 列）
-      try {
-        await db.prepare(`ALTER TABLE messages ADD COLUMN client_id TEXT`).run();
-      } catch (error) {
-        // 列已存在，忽略
-      }
+      // 列迁移由 db/schema.sql 统一执行，运行时不再反复 ALTER，
+      // 避免冷启动并发请求触发 D1 写锁导致留言读取/发送失败。
     })().catch((error) => {
       schemaReady = null;
       throw error;
@@ -132,7 +145,7 @@ export async function onRequestGet({ request, env }) {
   }
 
   try {
-    await ensureSchema(env.DB);
+    // schema 由 db/schema.sql 管理；运行时不再执行 DDL，避免冷启动并发写锁。
 
     const me = clientIdOf(request);
 
@@ -180,7 +193,7 @@ export async function onRequestPost({ request, env }) {
   }
 
   try {
-    await ensureSchema(env.DB);
+    // schema 由 db/schema.sql 管理；运行时不再执行 DDL，避免冷启动并发写锁。
 
     // 冷却：同一客户端两次发送至少间隔 COOLDOWN_MS
     const { results: recent = [] } = await env.DB.prepare(`
@@ -207,10 +220,19 @@ export async function onRequestPost({ request, env }) {
       return json({ error: '这一小时说得太多啦，休息一下再来' }, 429);
     }
 
+    const meta = requestMeta(request);
     const info = await env.DB.prepare(`
-      INSERT INTO messages (content, client_id)
-      VALUES (?, ?)
-    `).bind(content, clientId).run();
+      INSERT INTO messages (content, client_id, ip, country, city, region, user_agent)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      content,
+      clientId,
+      meta.ip,
+      meta.country,
+      meta.city,
+      meta.region,
+      meta.userAgent
+    ).run();
 
     const id = info && info.meta ? info.meta.last_row_id : null;
 
@@ -255,7 +277,7 @@ export async function onRequestDelete({ request, env }) {
   }
 
   try {
-    await ensureSchema(env.DB);
+    // schema 由 db/schema.sql 管理；运行时不再执行 DDL，避免冷启动并发写锁。
 
     const result = await env.DB.prepare(`
       DELETE FROM messages
