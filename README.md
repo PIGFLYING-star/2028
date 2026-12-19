@@ -87,6 +87,14 @@ npx wrangler d1 execute <数据库名> --remote --file=db/content-seed.sql
 
 后台照片会写入 KV，主站通过 `/api/photo-image/gallery/...` 读取；不再直接依赖静态 `assets/img`。替换照片不会改变评论索引。
 
+访问统计首次启用时执行：
+
+```bash
+npx wrangler d1 execute <数据库名> --remote --file=db/site-visits.sql
+```
+
+已有 `site_visits` 表要补访客画像用的经纬度 / ASN 字段，执行一次 `db/migrate-visitor-geo.sql`，旧记录再执行 `db/backfill-visitor-geo.sql` 按城市补坐标。新访问由 `functions/api/visit.js` 从 Cloudflare `request.cf` 写入经纬度、ASN 和运营商。
+
 ### 3. 本地预览
 
 ```bash
@@ -115,6 +123,7 @@ npx wrangler pages dev . --d1=DB=<database_id>
 | `/api/gallery` | GET | 相册动态清单（D1 + KV） |
 | `/api/quotes` | GET | 黄氏语录动态清单（D1） |
 | `/api/photo-image/gallery/...` | GET | 从 KV 读取照片 |
+| `/api/visit` | POST | 访问统计上报（5 个站点来源）；写入 IP、UA、地区、经纬度、ASN |
 
 新留言/评论会记录 `ip`、`country`、`city`、`region`、`user_agent`，仅用于管理后台审核。旧数据没有这些字段，显示为未记录。
 
