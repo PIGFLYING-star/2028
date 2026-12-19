@@ -6,6 +6,7 @@
  *
  * 由 5 个站点上的 track.js 用 sendBeacon / fetch(text/plain) 上报。
  * 数据写入主站与后台共用的 D1 表 site_visits；后台 /api/visits 只对管理员开放。
+ * 同时记录 Cloudflare 提供的城市级经纬度、ASN 与运营商，供后台「访客画像」地图使用。
  */
 
 const SITE_ORIGINS = {
@@ -25,6 +26,11 @@ function clean(value, max) {
   return Array.from(String(value == null ? '' : value).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim())
     .slice(0, max)
     .join('');
+}
+
+function coordinate(value, min, max) {
+  const number = Number(value);
+  return Number.isFinite(number) && number >= min && number <= max ? number : null;
 }
 
 function corsHeaders(origin) {
@@ -147,6 +153,10 @@ export async function onRequestPost({ request, env }) {
   const country = clean(cf.country || headers.get('CF-IPCountry') || '', 8);
   const city = clean(cf.city || '', 80);
   const region = clean(cf.region || '', 80);
+  const latitude = coordinate(cf.latitude, -90, 90);
+  const longitude = coordinate(cf.longitude, -180, 180);
+  const asn = clean(cf.asn == null ? '' : String(cf.asn), 32);
+  const asOrganization = clean(cf.asOrganization || '', 120);
   const userAgent = clean(headers.get('User-Agent') || '', 512);
   const { device, browser, os } = userAgentInfo(userAgent);
   const createdAt = new Date().toISOString();
@@ -154,9 +164,11 @@ export async function onRequestPost({ request, env }) {
   try {
     await env.DB.prepare(`
       INSERT INTO site_visits
-        (site, path, ip, country, city, region, referrer, user_agent, device, browser, os, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).bind(site, path, ip, country, city, region, referrer, userAgent, device, browser, os, createdAt).run();
+        (site, path, ip, country, city, region, latitude, longitude, asn, as_organization,
+         referrer, user_agent, device, browser, os, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(site, path, ip, country, city, region, latitude, longitude, asn, asOrganization,
+      referrer, userAgent, device, browser, os, createdAt).run();
     return json({ ok: true }, 202, origin);
   } catch (error) {
     console.error('[Visit] insert failed:', error);
