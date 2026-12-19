@@ -15704,6 +15704,257 @@ body.candlelight .photo-memory-back-hint { color: #8a7c63 !important; text-shado
   }
 </style>
 
+<!-- 2026-12-19 相册查看器兼容修复：
+     部分电脑使用旧内核/特殊缩放时，dvh、min()/max()、inset 等新 CSS 会失效，
+     导致查看器高度塌陷、图片按宽度放大后被裁切、顶栏/箭头错位。
+     这里同时提供旧语法回退 + JS 像素级兜底，不改变现代浏览器的正常布局。 -->
+<style id="photo-viewer-compat-fix">
+  .photo-viewer {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    padding: 14px 14px 20px;
+  }
+
+  .photo-viewer::before {
+    top: -10%;
+    right: -10%;
+    bottom: -10%;
+    left: -10%;
+  }
+
+  .photo-viewer-backdrop,
+  .photo-viewer-ambient {
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+  }
+
+  .photo-ambient-layer {
+    top: -9%;
+    right: -9%;
+    bottom: -9%;
+    left: -9%;
+  }
+
+  .photo-viewer-topbar {
+    top: 14px;
+    left: 14px;
+    right: 14px;
+    top: max(14px, env(safe-area-inset-top));
+    left: max(14px, env(safe-area-inset-left));
+    right: max(14px, env(safe-area-inset-right));
+  }
+
+  .photo-stage {
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    padding: 90px 0 80px;
+    padding: clamp(82px, 11vh, 118px) 0 clamp(70px, 10vh, 98px);
+  }
+
+  .photo-track-viewport {
+    width: 92vw;
+    max-width: 1400px;
+    height: 78vh;
+    max-height: calc(100vh - 170px);
+    width: min(92vw, 1400px);
+    height: min(78dvh, calc(100dvh - 170px));
+  }
+
+  .photo-slide img {
+    width: auto;
+    height: auto;
+    max-width: 100%;
+    max-height: 100%;
+    max-height: min(100%, 78vh, calc(100vh - 170px));
+    object-fit: contain;
+  }
+
+  .photo-nav {
+    top: 50%;
+    margin-top: -26px;
+  }
+
+  .photo-nav-prev {
+    left: 22px;
+    left: max(22px, calc(50% - min(42vw, 590px) - 74px));
+  }
+
+  .photo-nav-next {
+    right: 22px;
+    right: max(22px, calc(50% - min(42vw, 590px) - 74px));
+  }
+
+  .photo-viewer-hint {
+    bottom: 14px;
+    bottom: max(14px, env(safe-area-inset-bottom));
+  }
+
+  @media (max-width: 768px) {
+    .photo-viewer {
+      padding: 10px 10px 12px;
+    }
+
+    .photo-viewer-topbar {
+      top: 10px;
+      left: 10px;
+      right: 10px;
+      top: max(10px, env(safe-area-inset-top));
+      left: max(10px, env(safe-area-inset-left));
+      right: max(10px, env(safe-area-inset-right));
+    }
+
+    .photo-stage {
+      padding: 70px 0 58px;
+      padding: clamp(70px, 11vh, 96px) 0 clamp(58px, 10vh, 78px);
+    }
+
+    .photo-track-viewport {
+      width: 100vw;
+      height: calc(100vh - 145px);
+      max-height: none;
+      height: calc(100dvh - 145px);
+    }
+
+    .photo-slide img {
+      max-height: 100%;
+      max-height: min(100%, calc(100dvh - 165px));
+    }
+
+    .photo-nav {
+      display: none;
+    }
+  }
+</style>
+
+<script id="photo-viewer-fit-fix">
+(function () {
+  'use strict';
+
+  var viewer = document.getElementById('photoViewer');
+  var stage = document.getElementById('photoStage');
+  var viewport = document.getElementById('photoTrackViewport');
+  if (!viewer || !stage || !viewport) return;
+
+  var raf = window.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); };
+  var pending = false;
+  var lastKey = '';
+
+  function fit(force) {
+    if (!viewer.classList.contains('is-open')) return;
+
+    var vv = window.visualViewport;
+    var vw = Math.round((vv && vv.width) || window.innerWidth);
+    var vh = Math.round((vv && vv.height) || window.innerHeight);
+    var key = vw + 'x' + vh;
+    if (!force && key === lastKey) return;
+    lastKey = key;
+
+    var mobile = vw <= 768;
+    var topPad = mobile
+      ? Math.min(96, Math.max(70, vh * 0.11))
+      : Math.min(118, Math.max(82, vh * 0.11));
+    var bottomPad = mobile
+      ? Math.min(78, Math.max(58, vh * 0.10))
+      : Math.min(98, Math.max(70, vh * 0.10));
+    var maxW = mobile ? vw : Math.min(vw * 0.92, 1400);
+    var availH = Math.max(160, vh - topPad - bottomPad);
+    var slidePad = mobile ? 8 : 10;
+
+    viewer.style.position = 'fixed';
+    viewer.style.top = '0';
+    viewer.style.right = '0';
+    viewer.style.bottom = '0';
+    viewer.style.left = '0';
+
+    stage.style.position = 'absolute';
+    stage.style.top = '0';
+    stage.style.right = '0';
+    stage.style.bottom = '0';
+    stage.style.left = '0';
+    stage.style.width = '100%';
+    stage.style.height = '100%';
+    stage.style.display = 'flex';
+    stage.style.alignItems = 'center';
+    stage.style.justifyContent = 'center';
+    stage.style.paddingTop = topPad + 'px';
+    stage.style.paddingBottom = bottomPad + 'px';
+
+    viewport.style.width = maxW + 'px';
+    viewport.style.height = availH + 'px';
+    viewport.style.maxHeight = 'none';
+    viewport.style.minWidth = '0';
+    viewport.style.minHeight = '0';
+    viewport.style.margin = '0 auto';
+    viewport.style.overflow = 'hidden';
+
+    var maxImgW = Math.max(100, maxW - slidePad * 2);
+    var maxImgH = Math.max(100, availH - slidePad * 2);
+    var images = viewport.querySelectorAll('.photo-slide img');
+    Array.prototype.forEach.call(images, function (img) {
+      img.style.maxWidth = maxImgW + 'px';
+      img.style.maxHeight = maxImgH + 'px';
+      img.style.width = 'auto';
+      img.style.height = 'auto';
+      img.style.objectFit = 'contain';
+    });
+  }
+
+  function schedule(force) {
+    if (pending) return;
+    pending = true;
+    raf(function () {
+      raf(function () {
+        pending = false;
+        fit(force);
+      });
+    });
+  }
+
+  function onGalleryOpen(event) {
+    var target = event.target;
+    while (target && target !== document) {
+      if (target.classList && target.classList.contains('gallery-item')) {
+        setTimeout(function () { schedule(true); }, 60);
+        setTimeout(function () { schedule(true); }, 260);
+        break;
+      }
+      target = target.parentNode;
+    }
+  }
+
+  if (window.MutationObserver) {
+    new MutationObserver(function () {
+      if (viewer.classList.contains('is-open')) schedule(true);
+    }).observe(viewer, { attributes: true, attributeFilter: ['class'] });
+  }
+
+  document.addEventListener('click', onGalleryOpen, true);
+  window.addEventListener('resize', function () { lastKey = ''; schedule(true); }, { passive: true });
+  window.addEventListener('orientationchange', function () {
+    lastKey = '';
+    setTimeout(function () { schedule(true); }, 160);
+  }, { passive: true });
+
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', function () { lastKey = ''; schedule(true); }, { passive: true });
+  }
+
+  viewer.addEventListener('load', function (event) {
+    if (event.target && event.target.tagName === 'IMG') schedule(true);
+  }, true);
+
+  window.addEventListener('load', function () { schedule(true); });
+  schedule(true);
+})();
+</script>
+
 </body>
 </html>
 
